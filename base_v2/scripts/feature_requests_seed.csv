@@ -1,0 +1,11 @@
+main_function,sub_function,feature_name,feature_description,benefits,priority
+User Management,Profiles,Export User Profiles,Allow admins to export user profiles to CSV for offline analysis,Speeds up audits and reporting,High
+User Management,Roles,Bulk Role Assignment,Enable bulk assignment of roles to selected users,Saves time on role updates,Critical
+Notifications,Email,Weekly Digest Emails,Send weekly summary emails of key activities,Improves stakeholder awareness,Medium
+Notifications,In-App,Mark All as Read,Add a button to mark all notifications as read,Improves UX for power users,Low
+Analytics,Dashboards,Custom KPI Widgets,Allow users to add custom KPI widgets to dashboards,Enhances decision-making,High
+Analytics,Reports,Scheduled Reports,Support scheduling of reports to email recipients,Automates reporting,Medium
+Integrations,Slack,Slack Alerts,Push critical alerts to Slack channels,Faster incident response,High
+Integrations,Calendar,Calendar Sync,Two-way sync with Google Calendar for event dates,Reduces manual updates,Medium
+Security,2FA,Backup Codes,Provide backup codes for 2FA users,Improves account recovery,High
+Security,Audit,IP Allowlisting,Restrict access to specific IP ranges,Enhances security posture,Critical

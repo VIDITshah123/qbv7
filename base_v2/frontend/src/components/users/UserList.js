@@ -1,0 +1,959 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { Container, Row, Col, Card, Table, Button, Form, InputGroup, Badge, Dropdown, Modal, Alert, Spinner, Pagination } from 'react-bootstrap';
+import { Link, useNavigate } from 'react-router-dom';
+import { FaPlus, FaEdit, FaTrash, FaSearch, FaFilter, FaToggleOn, FaToggleOff, FaUserTag, FaUsersCog, FaSort, FaSortUp, FaSortDown, FaUser } from 'react-icons/fa';
+import { toast } from 'react-toastify';
+import { userAPI, roleAPI } from '../../services/api';
+import { useAuth } from '../../contexts/AuthContext';
+
+const UserList = () => {
+  const [users, setUsers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalUsers, setTotalUsers] = useState(0);
+  const [roles, setRoles] = useState([]);
+
+  const [allUsers, setAllUsers] = useState([]);
+  const [filters, setFilters] = useState({
+    name: '',
+    email: '',
+    mobile: '',
+    role: '',
+    status: ''
+  });
+  const [sortConfig, setSortConfig] = useState({
+    key: null,
+    direction: 'asc'
+  });
+  const [showFilters, setShowFilters] = useState(false);
+  const [showActiveOnly, setShowActiveOnly] = useState(false);
+  const [pageSize, setPageSize] = useState(10);
+  const [selectedUsers, setSelectedUsers] = useState([]);
+  const [showBulkDeleteModal, setShowBulkDeleteModal] = useState(false);
+  const [showBulkRoleModal, setShowBulkRoleModal] = useState(false);
+  const [bulkActionLoading, setBulkActionLoading] = useState(false);
+  const [selectAll, setSelectAll] = useState(false);
+  const [editingCell, setEditingCell] = useState(null); // { userId: null, field: null }
+  const [editValue, setEditValue] = useState('');
+  const [selectedUser, setSelectedUser] = useState({});
+  
+  const { hasPermission } = useAuth();
+  const navigate = useNavigate();
+
+  const canCreateUser = hasPermission(['user_create']);
+  const canEditUser = hasPermission(['user_update']);
+  const canDeleteUser = hasPermission(['user_delete']);
+  const canBulkUpload = hasPermission(['user_create']);
+
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    fetchUsers();
+    fetchRoles();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentPage, pageSize]);
+  
+  // Fetch all available roles
+  const fetchRoles = async () => {
+    try {
+      const response = await roleAPI.getRoles();
+      if (response.data && Array.isArray(response.data)) {
+        setRoles(response.data);
+      } else if (response.data && Array.isArray(response.data.roles)) {
+        setRoles(response.data.roles);
+      }
+    } catch (error) {
+      console.error('Error fetching roles:', error);
+    }
+  };
+
+  const handleUpdateUser = async (userId, field, value) => {
+    if (!canEditUser) {
+      toast.warn("You don't have permission to edit users.");
+      return;
+    }
+
+    // Prevent updating protected admin user
+    const userToUpdate = users.find(u => u.user_id === userId);
+    if (userToUpdate && userToUpdate.user_email === 'admin@example.com') {
+        toast.error('Cannot modify the admin user.');
+        setEditingCell(null);
+        return;
+    }
+
+    try {
+      const payload = { [field]: value };
+      await userAPI.updateUser(userId, payload);
+
+      const updatedUsers = users.map(u => u.user_id === userId ? { ...u, [field]: value } : u);
+      setUsers(updatedUsers);
+      setAllUsers(allUsers.map(u => u.user_id === userId ? { ...u, [field]: value } : u));
+
+      toast.success(`User's ${field.replace(/_/g, ' ')} updated successfully.`);
+      setEditingCell(null);
+    } catch (error) {
+      console.error(`Error updating user ${field}:`, error);
+      toast.error(error.response?.data?.message || `Failed to update user's ${field.replace(/_/g, ' ')}.`);
+    }
+  };
+
+  const handleRoleChange = async (userId, newRoleId) => {
+    if (!canEditUser) {
+      toast.warn("You don't have permission to edit users.");
+      return;
+    }
+
+    const userToUpdate = users.find(u => u.user_id === userId);
+    if (userToUpdate && userToUpdate.user_email === 'admin@example.com') {
+        toast.error('Cannot modify the admin user role.');
+        setEditingCell(null);
+        return;
+    }
+
+    try {
+      const payload = { roles: [parseInt(newRoleId, 10)] };
+      await userAPI.updateUser(userId, payload);
+
+      const newRole = roles.find(r => r.role_id === parseInt(newRoleId, 10));
+      const updatedUsers = users.map(u => 
+        u.user_id === userId ? { ...u, roles: newRole ? [newRole] : [] } : u
+      );
+      setUsers(updatedUsers);
+      setAllUsers(allUsers.map(u => 
+        u.user_id === userId ? { ...u, roles: newRole ? [newRole] : [] } : u
+      ));
+
+      toast.success("User's role updated successfully.");
+      setEditingCell(null);
+    } catch (error) {
+      console.error('Error updating user role:', error);
+      toast.error(error.response?.data?.message || 'Failed to update user role.');
+    }
+  };
+
+  // Handle selecting individual users
+  const handleSelectUser = (userId) => {
+    setSelectedUsers(prev => {
+      if (prev.includes(userId)) {
+        return prev.filter(id => id !== userId);
+      } else {
+        return [...prev, userId];
+      }
+    });
+    
+    // Update selectAll state if needed
+    if (selectAll && users.length > 0) {
+      setSelectAll(false);
+    }
+  };
+
+  // Handle select all users
+  const handleSelectAll = () => {
+    if (selectAll) {
+      setSelectedUsers([]);
+    } else {
+      const allUserIds = users.map(user => user.user_id);
+      setSelectedUsers(allUserIds);
+    }
+    setSelectAll(!selectAll);
+  };
+
+  // Handle bulk delete action
+  const handleBulkDelete = async () => {
+    if (selectedUsers.length === 0) return;
+    
+    try {
+      setBulkActionLoading(true);
+      
+      // Make API call to delete multiple users
+      await userAPI.bulkDeleteUsers(selectedUsers);
+      
+      toast.success(`Successfully deleted ${selectedUsers.length} users`);
+      setShowBulkDeleteModal(false);
+      setSelectedUsers([]);
+      setSelectAll(false);
+      fetchUsers(); // Refresh the list
+    } catch (error) {
+      console.error('Error deleting users:', error);
+      toast.error('Failed to delete users. Please try again.');
+    } finally {
+      setBulkActionLoading(false);
+    }
+  };
+
+  // Handle bulk role assignment
+  const handleBulkRoleAssignment = async (roleId) => {
+    if (selectedUsers.length === 0 || !roleId) return;
+    
+    try {
+      setBulkActionLoading(true);
+      
+      // Make API call to assign role to multiple users
+      await userAPI.bulkAssignRole(selectedUsers, roleId);
+      
+      toast.success(`Successfully assigned role to ${selectedUsers.length} users`);
+      setShowBulkRoleModal(false);
+      fetchUsers(); // Refresh the list
+    } catch (error) {
+      console.error('Error assigning roles:', error);
+      toast.error('Failed to assign roles. Please try again.');
+    } finally {
+      setBulkActionLoading(false);
+    }
+  };
+
+  // Handle individual user status toggle
+  const handleToggleUserStatus = async (userId, currentStatus) => {
+    try {
+      const newStatus = !currentStatus;
+      
+      // Update UI optimistically for better UX
+      setUsers(users.map(user => {
+        if (user.user_id === userId) {
+          return { ...user, is_active: newStatus };
+        }
+        return user;
+      }));
+      
+      // Make API call to toggle status
+      await userAPI.toggleUserStatus(userId, newStatus);
+      
+      // Show success notification
+      toast.success(`User status ${newStatus ? 'activated' : 'deactivated'} successfully`);
+    } catch (error) {
+      console.error('Error toggling user status:', error);
+      toast.error('Failed to update user status. Please try again.');
+      
+      // Revert UI on error
+      fetchUsers();
+    }
+  };
+  
+  // Handle bulk status toggle
+  const handleBulkStatusToggle = async (isActive) => {
+    if (selectedUsers.length === 0) return;
+    
+    try {
+      setBulkActionLoading(true);
+      
+      // Make API call to toggle status for multiple users
+      await userAPI.bulkToggleStatus(selectedUsers, isActive);
+      
+      toast.success(`Successfully ${isActive ? 'activated' : 'deactivated'} ${selectedUsers.length} users`);
+      fetchUsers(); // Refresh the list
+    } catch (error) {
+      console.error('Error updating user status:', error);
+      toast.error('Failed to update user status. Please try again.');
+    } finally {
+      setBulkActionLoading(false);
+    }
+  };
+
+  const fetchUsers = async () => {
+    try {
+      setLoading(true);
+      const params = {
+        page: currentPage,
+        limit: pageSize,
+      };
+      
+      const response = await userAPI.getUsers(params);
+      
+      // Store all users for client-side filtering
+      const fetchedUsers = response.data.users;
+      setAllUsers(fetchedUsers);
+      setUsers(fetchedUsers);
+      setTotalUsers(response.data.total);
+      setTotalPages(Math.ceil(response.data.total / pageSize));
+      
+      // Apply any existing filters
+      applyFilters(fetchedUsers);
+      
+      // Clear selections when fetching new users
+      setSelectedUsers([]);
+      setSelectAll(false);
+    } catch (error) {
+      console.error('Error fetching users:', error);
+      toast.error('Failed to load users. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const applyFilters = (usersToFilter = allUsers) => {
+    if (!usersToFilter || usersToFilter.length === 0) {
+        setUsers([]);
+        return;
+    }
+
+    let filteredResults = [...usersToFilter];
+
+    // Filter for active users if the toggle is on
+    if (showActiveOnly) {
+      filteredResults = filteredResults.filter(user => user.is_active);
+    }
+
+    // Apply general search term filter
+    if (searchTerm) {
+        const lowercasedSearchTerm = searchTerm.toLowerCase();
+        filteredResults = filteredResults.filter(user => {
+            const fullName = `${user.first_name || ''} ${user.last_name || ''}`.toLowerCase();
+            const email = (user.user_email || '').toLowerCase();
+            const mobile = (user.mobile_number || '').toLowerCase();
+            const roles = user.roles ? user.roles.map(r => r.role_name.toLowerCase()).join(', ') : '';
+
+            return (
+                fullName.includes(lowercasedSearchTerm) ||
+                email.includes(lowercasedSearchTerm) ||
+                mobile.includes(lowercasedSearchTerm) ||
+                roles.includes(lowercasedSearchTerm)
+            );
+        });
+    }
+    
+    // Apply name filter
+    if (filters.name) {
+      filteredResults = filteredResults.filter(user => {
+        const fullName = `${user.first_name} ${user.last_name}`.toLowerCase();
+        return fullName.includes(filters.name.toLowerCase());
+      });
+    }
+    
+    // Apply email filter
+    if (filters.email) {
+      filteredResults = filteredResults.filter(user => 
+        user.user_email.toLowerCase().includes(filters.email.toLowerCase())
+      );
+    }
+    
+    // Apply mobile filter
+    if (filters.mobile) {
+      filteredResults = filteredResults.filter(user => 
+        user.mobile_number && user.mobile_number.includes(filters.mobile)
+      );
+    }
+    
+    // Apply role filter
+    if (filters.role) {
+      filteredResults = filteredResults.filter(user => 
+        user.roles && user.roles.some(role => 
+          role.role_name.toLowerCase().includes(filters.role.toLowerCase())
+        )
+      );
+    }
+    
+    // Apply status filter
+    if (filters.status) {
+      const isActive = filters.status.toLowerCase() === 'active';
+      filteredResults = filteredResults.filter(user => user.is_active === isActive);
+    }
+    
+    // Apply sorting
+    if (sortConfig.key) {
+      filteredResults.sort((a, b) => {
+        let aValue, bValue;
+        
+        switch (sortConfig.key) {
+
+          case 'firstName':
+            aValue = a.first_name || '';
+            bValue = b.first_name || '';
+            break;
+          case 'lastName':
+            aValue = a.last_name || '';
+            bValue = b.last_name || '';
+            break;
+          case 'name':
+            aValue = `${a.first_name} ${a.last_name}`;
+            bValue = `${b.first_name} ${b.last_name}`;
+            break;
+          case 'email':
+            aValue = a.user_email || '';
+            bValue = b.user_email || '';
+            break;
+          case 'mobile':
+            aValue = a.mobile_number || '';
+            bValue = b.mobile_number || '';
+            break;
+          case 'role':
+            // Sort by the first role name, or empty string if no roles
+            aValue = a.roles && a.roles.length > 0 ? a.roles[0].role_name : '';
+            bValue = b.roles && b.roles.length > 0 ? b.roles[0].role_name : '';
+            break;
+          case 'status':
+            aValue = a.is_active;
+            bValue = b.is_active;
+            break;
+          case 'created':
+            aValue = new Date(a.created_at);
+            bValue = new Date(b.created_at);
+            break;
+          default:
+            aValue = a[sortConfig.key];
+            bValue = b[sortConfig.key];
+        }
+        
+        if (aValue < bValue) {
+          return sortConfig.direction === 'asc' ? -1 : 1;
+        }
+        if (aValue > bValue) {
+          return sortConfig.direction === 'asc' ? 1 : -1;
+        }
+        return 0;
+      });
+    }
+    
+    setUsers(filteredResults);
+  };
+  
+  // Handle filter change
+  const handleFilterChange = (field, value) => {
+    const newFilters = { ...filters, [field]: value };
+    setFilters(newFilters);
+    setCurrentPage(1); // Reset to first page when filters change
+  };
+  
+  // Apply filters when filters state changes
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    applyFilters();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchTerm, filters, sortConfig, allUsers, showActiveOnly]);
+  
+  // Clear all filters
+  const clearFilters = () => {
+    setFilters({
+      name: '',
+      email: '',
+      mobile: '',
+      role: '',
+      status: ''
+    });
+    setShowFilters(false);
+    setSortConfig({ key: null, direction: 'asc' });
+    setUsers(allUsers);
+  };
+
+  const handlePageChange = (pageNumber) => {
+    setCurrentPage(pageNumber);
+  };
+  
+  // Handle page size change
+  const handlePageSizeChange = (size) => {
+    setPageSize(Number(size));
+    setCurrentPage(1); // Reset to first page when changing page size
+  };
+  
+  // Handle column sorting
+  // Handle active users filter toggle
+  const handleToggleActiveOnly = (e) => {
+    const isChecked = e.target.checked;
+    setShowActiveOnly(isChecked);
+    applyFilters(allUsers); // Re-apply filters immediately
+  };
+
+  // Handle column sorting
+  const handleSort = (key) => {
+    let direction = 'asc';
+    if (sortConfig.key === key && sortConfig.direction === 'asc') {
+      direction = 'desc';
+    }
+    setSortConfig({ key, direction });
+  };
+  
+  // Render sort icon based on current sort configuration
+  const renderSortIcon = (column) => {
+    if (sortConfig.key !== column) {
+      return <FaSort className="ms-2" size={12} />;
+    }
+    
+    return sortConfig.direction === 'asc' ? 
+      <FaSortUp className="ms-2" size={12} /> : 
+      <FaSortDown className="ms-2" size={12} />;
+  };
+
+  // Handle search form submission
+  const handleSearch = (e) => {
+    e.preventDefault();
+    setCurrentPage(1); // Reset to first page when searching
+    fetchUsers();
+  };
+
+
+
+  return (
+    <Container fluid>
+      <Row className="mb-4">
+        <Col md={6}>
+          <h2>User Management</h2>
+          <p className="text-muted">Manage system users and their access</p>
+        </Col>
+        <Col md={6} className="text-md-end">
+          <div className="d-flex gap-2 justify-content-end">
+            {selectedUsers.length > 0 && (
+              <>
+                {canDeleteUser && (
+                  <Button 
+                    variant="danger" 
+                    onClick={() => setShowBulkDeleteModal(true)}
+                    className="d-inline-flex align-items-center"
+                    disabled={bulkActionLoading}
+                  >
+                    <FaTrash className="me-2" /> Delete Selected ({selectedUsers.length})
+                  </Button>
+                )}
+                
+                {canEditUser && (
+                  <Dropdown>
+                    <Dropdown.Toggle variant="secondary" id="dropdown-bulk-actions">
+                      <FaUsersCog className="me-2" /> Bulk Actions
+                    </Dropdown.Toggle>
+                    <Dropdown.Menu>
+                      <Dropdown.Item onClick={() => setShowBulkRoleModal(true)}>
+                        <FaUserTag className="me-2" /> Assign Role
+                      </Dropdown.Item>
+                      <Dropdown.Item onClick={() => handleBulkStatusToggle(true)}>
+                        <FaToggleOn className="me-2" /> Activate Users
+                      </Dropdown.Item>
+                      <Dropdown.Item onClick={() => handleBulkStatusToggle(false)}>
+                        <FaToggleOff className="me-2" /> Deactivate Users
+                      </Dropdown.Item>
+                    </Dropdown.Menu>
+                  </Dropdown>
+                )}
+              </>
+            )}
+            
+            {canCreateUser && (
+              <>
+                <Button 
+                  variant="primary" 
+                  as={Link} 
+                  to="/users/create"
+                  className="d-inline-flex align-items-center"
+                >
+                  <FaPlus className="me-2" /> Add New User
+                </Button>
+                
+                {canBulkUpload && (
+                  <Button 
+                    variant="outline-primary" 
+                    as={Link} 
+                    to="/users/bulk-upload"
+                    className="d-inline-flex align-items-center"
+                  >
+                    <FaPlus className="me-2" /> Bulk Upload
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+        </Col>
+      </Row>
+      
+      <Card className="mb-4">
+        <Card.Body>
+          <Row className="mb-3">
+            <Col md={6}>
+              <Form onSubmit={(e) => { e.preventDefault(); fetchUsers(); }}>
+                <InputGroup>
+                  <Form.Control 
+                    placeholder="Search users..."
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                  />
+                  <Button variant="outline-secondary" type="submit">
+                    <FaSearch />
+                  </Button>
+                </InputGroup>
+              </Form>
+            </Col>
+            <Col md={6} className="text-end d-flex align-items-center justify-content-end">
+              <Form.Check 
+                type="switch"
+                id="active-users-toggle"
+                label="Active Users Only"
+                checked={showActiveOnly}
+                onChange={handleToggleActiveOnly}
+                className="me-3"
+              />
+              <Button 
+                variant={showFilters ? "primary" : "outline-primary"} 
+                className="me-2" 
+                onClick={() => setShowFilters(!showFilters)}
+              >
+                <FaFilter className="me-1" /> {showFilters ? 'Hide Filters' : 'Show Filters'}
+              </Button>
+              {showFilters && (
+                <Button 
+                  variant="outline-secondary" 
+                  onClick={clearFilters}
+                >
+                  Clear Filters
+                </Button>
+              )}
+            </Col>
+          </Row>
+          
+          {showFilters && (
+            <Row className="mb-3 g-2">
+              <Col sm={6} md={2}>
+                <Form.Group>
+                  <Form.Label>Name</Form.Label>
+                  <Form.Control 
+                    type="text" 
+                    placeholder="Filter by name"
+                    value={filters.name}
+                    onChange={(e) => handleFilterChange('name', e.target.value)}
+                    size="sm"
+                  />
+                </Form.Group>
+              </Col>
+              <Col sm={6} md={2}>
+                <Form.Group>
+                  <Form.Label>Email</Form.Label>
+                  <Form.Control 
+                    type="text" 
+                    placeholder="Filter by email"
+                    value={filters.email}
+                    onChange={(e) => handleFilterChange('email', e.target.value)}
+                    size="sm"
+                  />
+                </Form.Group>
+              </Col>
+              <Col sm={6} md={2}>
+                <Form.Group>
+                  <Form.Label>Mobile</Form.Label>
+                  <Form.Control 
+                    type="text" 
+                    placeholder="Filter by mobile"
+                    value={filters.mobile}
+                    onChange={(e) => handleFilterChange('mobile', e.target.value)}
+                    size="sm"
+                  />
+                </Form.Group>
+              </Col>
+              <Col sm={6} md={2}>
+                <Form.Group>
+                  <Form.Label>Role</Form.Label>
+                  <Form.Control 
+                    type="text" 
+                    placeholder="Filter by role"
+                    value={filters.role}
+                    onChange={(e) => handleFilterChange('role', e.target.value)}
+                    size="sm"
+                  />
+                </Form.Group>
+              </Col>
+              <Col sm={6} md={2}>
+                <Form.Group>
+                  <Form.Label>Status</Form.Label>
+                  <Form.Select 
+                    value={filters.status}
+                    onChange={(e) => handleFilterChange('status', e.target.value)}
+                    size="sm"
+                  >
+                    <option value="">All</option>
+                    <option value="active">Active</option>
+                    <option value="inactive">Inactive</option>
+                  </Form.Select>
+                </Form.Group>
+              </Col>
+            </Row>
+          )}
+          
+          {loading ? (
+            <div className="text-center py-5">
+              <div className="spinner-border text-primary" role="status">
+                <span className="visually-hidden">Loading...</span>
+              </div>
+            </div>
+          ) : (
+            <Table striped hover responsive>
+              <thead>
+                <tr>
+
+                  <th onClick={() => handleSort('firstName')} style={{ cursor: 'pointer' }}>
+                    First Name {renderSortIcon('firstName')}
+                  </th>
+                  <th onClick={() => handleSort('lastName')} style={{ cursor: 'pointer' }}>
+                    Last Name {renderSortIcon('lastName')}
+                  </th>
+                  <th onClick={() => handleSort('email')} style={{ cursor: 'pointer' }}>
+                    Email {renderSortIcon('email')}
+                  </th>
+                  <th onClick={() => handleSort('mobile')} style={{ cursor: 'pointer' }}>
+                    Mobile {renderSortIcon('mobile')}
+                  </th>
+                  <th onClick={() => handleSort('role')} style={{ cursor: 'pointer' }}>
+                    Role {renderSortIcon('role')}
+                  </th>
+                  <th onClick={() => handleSort('status')} style={{ cursor: 'pointer' }}>
+                    Status {renderSortIcon('status')}
+                  </th>
+                  <th className="text-center">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {users.map((user) => (
+                  <tr key={user.user_id}>
+
+                    <td><Link to={`/users/${user.user_id}`}>{user.first_name}</Link></td>
+                    <td>{user.last_name}</td>
+                    <td onDoubleClick={() => {
+                      if (canEditUser) {
+                        setEditingCell({ userId: user.user_id, field: 'user_email' });
+                        setEditValue(user.user_email);
+                      }
+                    }}>
+                      {editingCell && editingCell.userId === user.user_id && editingCell.field === 'user_email' ? (
+                        <InputGroup size="sm">
+                          <Form.Control
+                            type="email"
+                            value={editValue}
+                            onChange={(e) => setEditValue(e.target.value)}
+                            onBlur={() => handleUpdateUser(user.user_id, 'user_email', editValue)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                handleUpdateUser(user.user_id, 'user_email', editValue);
+                              } else if (e.key === 'Escape') {
+                                setEditingCell(null);
+                              }
+                            }}
+                            autoFocus
+                          />
+                        </InputGroup>
+                      ) : (
+                        <>{user.user_email} {canEditUser && <FaEdit className="ms-2 text-primary" style={{cursor: 'pointer', opacity: 0.6}}/>}</>
+                      )}
+                    </td>
+                    <td onDoubleClick={() => {
+                      if (canEditUser) {
+                        setEditingCell({ userId: user.user_id, field: 'mobile_number' });
+                        setEditValue(user.mobile_number);
+                      }
+                    }}>
+                      {editingCell && editingCell.userId === user.user_id && editingCell.field === 'mobile_number' ? (
+                        <InputGroup size="sm">
+                          <Form.Control
+                            type="text"
+                            value={editValue}
+                            onChange={(e) => setEditValue(e.target.value)}
+                            onBlur={() => handleUpdateUser(user.user_id, 'mobile_number', editValue)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                handleUpdateUser(user.user_id, 'mobile_number', editValue);
+                              } else if (e.key === 'Escape') {
+                                setEditingCell(null);
+                              }
+                            }}
+                            autoFocus
+                          />
+                        </InputGroup>
+                      ) : (
+                        <>{user.mobile_number} {canEditUser && <FaEdit className="ms-2 text-primary" style={{cursor: 'pointer', opacity: 0.6}}/>}</>
+                      )}
+                    </td>
+                    <td onDoubleClick={() => {
+                      if (canEditUser) {
+                        setEditingCell({ userId: user.user_id, field: 'roles' });
+                      }
+                    }}>
+                      {editingCell && editingCell.userId === user.user_id && editingCell.field === 'roles' ? (
+                        <Form.Select
+                          size="sm"
+                          value={user.roles && user.roles.length > 0 ? user.roles[0].role_id : ''}
+                          onChange={(e) => handleRoleChange(user.user_id, e.target.value)}
+                          onBlur={() => setEditingCell(null)}
+                          autoFocus
+                        >
+                          <option value="">No Role</option>
+                          {roles.map(role => (
+                            <option key={role.role_id} value={role.role_id}>
+                              {role.role_name}
+                            </option>
+                          ))}
+                        </Form.Select>
+                      ) : (
+                        <>
+                          {user.roles && user.roles.length > 0 ? user.roles.map(role => role.role_name).join(', ') : 'No Role'}
+                          {canEditUser && <FaEdit className="ms-2 text-primary" style={{cursor: 'pointer', opacity: 0.6}}/>}
+                        </>
+                      )}
+                    </td>
+                    <td>
+                      {canEditUser ? (
+                        <Button 
+                          variant={user.is_active ? 'success' : 'danger'}
+                          size="sm"
+                          className="d-inline-flex align-items-center"
+                          onClick={() => handleToggleUserStatus(user.user_id, user.is_active)}
+                          disabled={user.user_email === 'admin@example.com'} // Protect admin account
+                        >
+                          {user.is_active ? 
+                            <><FaToggleOn className="me-1" /> Active</> : 
+                            <><FaToggleOff className="me-1" /> Inactive</>
+                          }
+                        </Button>
+                      ) : (
+                        <Badge bg={user.is_active ? 'success' : 'danger'}>
+                          {user.is_active ? 'Active' : 'Inactive'}
+                        </Badge>
+                      )}
+                    </td>
+                    <td>
+                      <div className="d-flex">
+                        <Button 
+                          variant="outline-info" 
+                          size="sm" 
+                          className="me-2" 
+                          onClick={() => navigate(`/users/edit/${user.user_id}`)} 
+                          title="Edit user"
+                        >
+                          <FaEdit />
+                        </Button>
+
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          )}
+          
+          {users.length > 0 && (
+            <Row className="mt-4">
+              <Col>
+                <div className="d-flex justify-content-between align-items-center">
+                  <div className="d-flex align-items-center">
+                    <span className="me-2">Showing {users.length} of {totalUsers} users</span>
+                    <Form.Group className="d-flex align-items-center">
+                      <Form.Label className="mb-0 me-2">Rows per page:</Form.Label>
+                      <Form.Select 
+                        size="sm" 
+                        value={pageSize}
+                        onChange={(e) => handlePageSizeChange(e.target.value)}
+                        style={{ width: '80px' }}
+                      >
+                        <option value="10">10</option>
+                        <option value="20">20</option>
+                        <option value="50">50</option>
+                        <option value="100">100</option>
+                      </Form.Select>
+                    </Form.Group>
+                  </div>
+                  <Pagination className="mb-0">
+                    <Pagination.First disabled={currentPage === 1} onClick={() => handlePageChange(1)} />
+                    <Pagination.Prev disabled={currentPage === 1} onClick={() => handlePageChange(currentPage - 1)} />
+                    
+                    {[...Array(totalPages).keys()].map(page => {
+                      const pageNumber = page + 1;
+                      // Only show a few pages around current page for better UI
+                      if (
+                        pageNumber === 1 || 
+                        pageNumber === totalPages || 
+                        Math.abs(pageNumber - currentPage) <= 2
+                      ) {
+                        return (
+                          <Pagination.Item 
+                            key={pageNumber} 
+                            active={pageNumber === currentPage}
+                            onClick={() => handlePageChange(pageNumber)}
+                          >
+                            {pageNumber}
+                          </Pagination.Item>
+                        );
+                      } else if (
+                        pageNumber === 2 || 
+                        pageNumber === totalPages - 1
+                      ) {
+                        // Show ellipsis for better pagination UI
+                        return <Pagination.Ellipsis key={pageNumber} />;
+                      }
+                      return null;
+                    })}
+                    
+                    <Pagination.Next disabled={currentPage === totalPages} onClick={() => handlePageChange(currentPage + 1)} />
+                    <Pagination.Last disabled={currentPage === totalPages} onClick={() => handlePageChange(totalPages)} />
+                  </Pagination>
+                </div>
+              </Col>
+            </Row>
+          )}
+        </Card.Body>
+      </Card>
+      
+
+      {/* Bulk Delete Modal */}
+      <Modal show={showBulkDeleteModal} onHide={() => setShowBulkDeleteModal(false)} centered>
+        <Modal.Header closeButton>
+          <Modal.Title>Delete Multiple Users</Modal.Title>
+        </Modal.Header>
+        <Modal.Body>
+          <p>Are you sure you want to delete {selectedUsers.length} selected users? This action cannot be undone.</p>
+          
+          <Alert variant="danger">
+            <strong>Warning:</strong> Deleting users will remove all their associated data and access rights.
+          </Alert>
+        </Modal.Body>
+        <Modal.Footer>
+          <Button variant="secondary" onClick={() => setShowBulkDeleteModal(false)}>
+            Cancel
+          </Button>
+          <Button 
+            variant="danger" 
+            onClick={handleBulkDelete}
+            disabled={bulkActionLoading}
+          >
+            {bulkActionLoading ? 'Deleting...' : `Delete ${selectedUsers.length} Users`}
+          </Button>
+        </Modal.Footer>
+      </Modal>
+      
+      {/* Bulk Role Assignment Modal */}
+      <Modal show={showBulkRoleModal} onHide={() => setShowBulkRoleModal(false)} centered>
+        <Modal.Header closeButton>
+          <Modal.Title>Assign Role to Multiple Users</Modal.Title>
+        </Modal.Header>
+        <Modal.Body>
+          <p>Select a role to assign to {selectedUsers.length} users:</p>
+          
+          <Form.Group className="mb-3">
+            <Form.Label>Select Role</Form.Label>
+            <Form.Select 
+              id="bulkRoleSelect"
+              aria-label="Select Role"
+              onChange={(e) => setSelectedUser({ ...selectedUser, roleId: e.target.value })}
+            >
+              <option value="">Select a role</option>
+              {roles.map(role => (
+                <option key={role.role_id} value={role.role_id}>
+                  {role.role_name}
+                </option>
+              ))}
+            </Form.Select>
+          </Form.Group>
+          
+          <Alert variant="info">
+            <strong>Note:</strong> This will add the selected role to all users, not replace existing roles.
+          </Alert>
+        </Modal.Body>
+        <Modal.Footer>
+          <Button variant="secondary" onClick={() => setShowBulkRoleModal(false)}>
+            Cancel
+          </Button>
+          <Button 
+            variant="primary" 
+            onClick={() => handleBulkRoleAssignment(selectedUser?.roleId)}
+            disabled={bulkActionLoading || !selectedUser?.roleId}
+          >
+            {bulkActionLoading ? 'Assigning...' : 'Assign Role'}
+          </Button>
+        </Modal.Footer>
+      </Modal>
+    </Container>
+  );
+};
+
+export default UserList;

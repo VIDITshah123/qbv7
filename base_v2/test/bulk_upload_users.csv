@@ -1,0 +1,6 @@
+firstName,lastName,email,password,roles,isActive
+user,one,user1@example.com,Password@1,User,true
+user,two,user2@example.com,Password@1,Admin,true
+user,three,user3@example.com,Password@1,Manager,true
+user,four,user4@example.com,Password@1,Guest,true
+user,five,user5@example.com,Password@1,User,true

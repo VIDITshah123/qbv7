@@ -1,0 +1,15 @@
+Role,Menu,Submenu,URL,Icon,Permission
+allRoles,From Application Sidebar,,"/dashboard",FaPlusSquare,
+Customer,Manage Events,Clients,"/clients",FaAddressCard,
+Customer,Manage Events,Events,"/events",FaCalendarAlt,
+Customer,Manage Events,Guests,"/guests/list",FaUserCheck,
+Customer,Manage Logistics,RSVP,"/rsvps/dashboard",FaReply,
+Customer,Manage Logistics,Travel,"/logistics/travel",FaPlane,
+Customer,Manage Logistics,Accommodation,"/logistics/accommodation",FaBed,
+Customer,Manage Logistics,Communications,"/notifications",FaBell,
+Customer,Manage Teams,Departments,"/departments/list",FaBuilding,department_view
+Customer,Manage Teams,Employees,"/employees/list",FaUserFriends,employee_view
+Customer,Manage Teams,Teams,"/teams/list",FaUsers,team_view
+Customer,Manage Partners,Vendors,"/vendors/list",FaTruck,
+Customer,Manage Partners,Venues,"/venues/list",FaBuilding,
+Customer,Manage Partners,RSVP SMEs,"/rsvps/dashboard",FaUserCheck,
